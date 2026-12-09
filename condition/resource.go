@@ -44,7 +44,7 @@ func (r *Resource) Matches(ctx context.Context, container component.Container) b
 	for _, location := range r.locations {
 		var resource io.Resource
 		resource, err = resolver.Resolve(ctx, location)
-		if err != nil || !resource.Exists() {
+		if err != nil || resource == nil || !resource.Exists() {
 			return false
 		}
 	}

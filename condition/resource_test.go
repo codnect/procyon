@@ -73,6 +73,21 @@ func TestResource_Matches(t *testing.T) {
 			wantResult: false,
 		},
 		{
+			name: "does not match when resource resolver returns nil resource",
+			ctx:  context.Background(),
+			preCondition: func(ctx context.Context, container component.Container) {
+				resolver := new(AnyMockResourceResolver)
+				resolver.
+					On("Resolve", ctx, "resources/procyon.yaml").
+					Return(nil, nil)
+
+				err := container.RegisterSingleton("resourceResolver", resolver)
+				require.NoError(t, err)
+			},
+			condition:  OnResource("resources/procyon.yaml"),
+			wantResult: false,
+		},
+		{
 			name: "matches existing resource",
 			ctx:  context.Background(),
 			preCondition: func(ctx context.Context, container component.Container) {

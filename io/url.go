@@ -23,7 +23,9 @@ import (
 	"time"
 )
 
-// URLResource struct represents a file-based resource.
+var _ Resource = (*URLResource)(nil)
+
+// URLResource struct represents a URL-based resource.
 type URLResource struct {
 	url        *url.URL
 	httpClient *http.Client
@@ -31,6 +33,10 @@ type URLResource struct {
 
 // NewURLResource function creates a new URLResource with the given URL.
 func NewURLResource(url *url.URL) *URLResource {
+	if url == nil {
+		panic("nil url")
+	}
+
 	return &URLResource{
 		url: url,
 		httpClient: &http.Client{
@@ -42,14 +48,13 @@ func NewURLResource(url *url.URL) *URLResource {
 // Name method returns the name of the URL resource.
 // It extracts the name from the URL path.
 func (u *URLResource) Name() string {
-	path := u.url.Path
-	if path == "" || path == "/" {
+	trimmedPath := strings.TrimRight(u.url.Path, "/")
+	if trimmedPath == "" {
 		return u.url.Host
 	}
 
-	segments := strings.Split(strings.TrimSuffix(path, "/"), "/")
-	name := segments[len(segments)-1]
-	return name
+	segments := strings.Split(trimmedPath, "/")
+	return segments[len(segments)-1]
 }
 
 // Location method returns the location of the URL resource.
