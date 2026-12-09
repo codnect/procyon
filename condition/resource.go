@@ -36,6 +36,10 @@ func OnResource(locations ...string) *Resource {
 
 // Matches reports whether all configured resources exist.
 func (r *Resource) Matches(ctx context.Context, container component.Container) bool {
+	if len(r.locations) == 0 {
+		return false
+	}
+
 	resolver, err := component.ResolveType[io.ResourceResolver](ctx, container)
 	if err != nil {
 		return false
