@@ -45,23 +45,17 @@ func OnComponentName(name string) *Component {
 }
 
 // Matches reports whether the configured component can be resolved.
-func (c *Component) Matches(ctx context.Context, container component.Container) bool {
-	if c.typ != nil {
-		_, err := container.ResolveType(ctx, c.typ)
-		if err != nil {
-			return false
-		}
+func (c *Component) Matches(_ context.Context, container component.Container) bool {
+	if container == nil {
+		return false
+	}
 
-		return true
+	if c.typ != nil {
+		return container.CanResolveType(c.typ)
 	}
 
 	if c.name != "" {
-		_, err := container.Resolve(ctx, c.name)
-		if err != nil {
-			return false
-		}
-
-		return true
+		return container.CanResolve(c.name)
 	}
 
 	return false
@@ -91,23 +85,17 @@ func OnMissingComponentName(name string) *MissingComponent {
 }
 
 // Matches reports whether the configured component cannot be resolved.
-func (m *MissingComponent) Matches(ctx context.Context, container component.Container) bool {
-	if m.typ != nil {
-		_, err := container.ResolveType(ctx, m.typ)
-		if err != nil {
-			return true
-		}
-
+func (m *MissingComponent) Matches(_ context.Context, container component.Container) bool {
+	if container == nil {
 		return false
 	}
 
-	if m.name != "" {
-		_, err := container.Resolve(ctx, m.name)
-		if err != nil {
-			return true
-		}
+	if m.typ != nil {
+		return !container.CanResolveType(m.typ)
+	}
 
-		return false
+	if m.name != "" {
+		return !container.CanResolve(m.name)
 	}
 
 	return false
