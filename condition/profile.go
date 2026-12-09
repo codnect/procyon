@@ -38,12 +38,19 @@ func OnProfile(profiles ...string) *Profile {
 
 // Matches reports whether at least one of the configured profiles is active.
 func (p *Profile) Matches(ctx context.Context, container component.Container) bool {
-	env, err := component.ResolveType[runtime.Environment](ctx, container)
-	if err != nil {
+	if len(p.profiles) == 0 {
 		return false
 	}
 
-	return slices.ContainsFunc(p.profiles, env.IsProfileActive)
+	env, err := component.ResolveType[runtime.Environment](ctx, container)
+	if err != nil || env == nil {
+		return false
+	}
+
+	profiles := effectiveProfiles(env)
+	return slices.ContainsFunc(p.profiles, func(profile string) bool {
+		return slices.Contains(profiles, profile)
+	})
 }
 
 // MissingProfile is a condition that matches when none of the specified
@@ -62,10 +69,25 @@ func OnMissingProfile(profiles ...string) *MissingProfile {
 
 // Matches reports whether none of the configured profiles are active.
 func (p *MissingProfile) Matches(ctx context.Context, container component.Container) bool {
-	env, err := component.ResolveType[runtime.Environment](ctx, container)
-	if err != nil {
+	if len(p.profiles) == 0 {
 		return false
 	}
 
-	return !slices.ContainsFunc(p.profiles, env.IsProfileActive)
+	env, err := component.ResolveType[runtime.Environment](ctx, container)
+	if err != nil || env == nil {
+		return false
+	}
+
+	profiles := effectiveProfiles(env)
+	return !slices.ContainsFunc(p.profiles, func(profile string) bool {
+		return slices.Contains(profiles, profile)
+	})
+}
+
+func effectiveProfiles(env runtime.Environment) []string {
+	if active := env.ActiveProfiles(); len(active) > 0 {
+		return active
+	}
+
+	return env.DefaultProfiles()
 }

@@ -62,6 +62,20 @@ func TestProfile_Matches(t *testing.T) {
 			wantResult: true,
 		},
 		{
+			name: "matches custom default profile when no profile is active",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+				err := env.SetDefaultProfiles("local")
+				assert.NoError(t, err)
+
+				err = container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnProfile("local"),
+			wantResult: true,
+		},
+		{
 			name: "does not match inactive profile",
 			ctx:  context.Background(),
 			preCondition: func(container component.Container) {
@@ -173,6 +187,20 @@ func TestMissingProfile_Matches(t *testing.T) {
 				assert.NoError(t, err)
 			},
 			condition:  OnMissingProfile("default"),
+			wantResult: false,
+		},
+		{
+			name: "does not match custom default profile when no profile is active",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+				err := env.SetDefaultProfiles("local")
+				assert.NoError(t, err)
+
+				err = container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnMissingProfile("local"),
 			wantResult: false,
 		},
 		{
