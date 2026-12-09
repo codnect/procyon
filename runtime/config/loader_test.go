@@ -30,11 +30,13 @@ type FakeFile struct {
 	contents string
 	offset   int
 	readErr  error
+	closed   bool
 	fileInfo fs.FileInfo
 }
 
 func (f *FakeFile) Reset() *FakeFile {
 	f.offset = 0
+	f.closed = false
 	return f
 }
 
@@ -55,6 +57,7 @@ func (f *FakeFile) Read(p []byte) (int, error) {
 }
 
 func (f *FakeFile) Close() error {
+	f.closed = true
 	return nil
 }
 
@@ -215,6 +218,57 @@ func TestYamlPropertySourceLoader_Load(t *testing.T) {
 				assert.True(t, exists)
 				assert.Equal(t, wantValue, value)
 			}
+		})
+	}
+}
+
+func TestYamlPropertySourceLoader_Load_ClosesReader(t *testing.T) {
+	testCases := []struct {
+		name      string
+		file      *FakeFile
+		expectErr bool
+	}{
+		{
+			name: "closes reader on valid yaml",
+			file: &FakeFile{
+				contents: "version: 2.1\n",
+			},
+			expectErr: false,
+		},
+		{
+			name: "closes reader on invalid yaml",
+			file: &FakeFile{
+				contents: "version 2.1\njobs:\n  image: 'nginx:latest'",
+			},
+			expectErr: true,
+		},
+		{
+			name: "closes reader on read error",
+			file: &FakeFile{
+				readErr: errors.New("read error"),
+			},
+			expectErr: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			loader := NewYamlPropertySourceLoader()
+			resource := &AnyResource{
+				reader: tc.file,
+			}
+
+			// when
+			_, err := loader.Load(context.Background(), "anySourceName", resource)
+
+			// then
+			if tc.expectErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.True(t, tc.file.closed)
 		})
 	}
 }

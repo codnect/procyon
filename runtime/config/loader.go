@@ -63,6 +63,8 @@ func (l *YamlPropertySourceLoader) Load(ctx context.Context, name string, resour
 		return nil, fmt.Errorf("load yaml property source %q: %w", name, err)
 	}
 
+	defer reader.Close()
+
 	var data []byte
 	data, err = stdio.ReadAll(reader)
 	if err != nil {
