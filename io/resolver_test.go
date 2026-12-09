@@ -35,9 +35,49 @@ func TestDefaultResourceResolver_Resolve(t *testing.T) {
 		wantLocation string
 	}{
 		{
+			name:     "empty location",
+			location: "",
+			wantErr:  errors.New("resolve resource \"\": empty or blank location"),
+		},
+		{
+			name:     "blank location",
+			location: "   ",
+			wantErr:  errors.New("resolve resource \"   \": empty or blank location"),
+		},
+		{
 			name:     "invalid url",
 			location: "http://local host:8080/resources/procyon.yaml",
 			wantErr:  errors.New("resolve resource \"http://local host:8080/resources/procyon.yaml\": parse \"http://local host:8080/resources/procyon.yaml\": invalid character \" \" in host name"),
+		},
+		{
+			name:     "http url without host",
+			location: "http://",
+			wantErr:  errors.New("resolve resource \"http://\": missing host"),
+		},
+		{
+			name:     "https url without host",
+			location: "https:///resources/procyon.yaml",
+			wantErr:  errors.New("resolve resource \"https:///resources/procyon.yaml\": missing host"),
+		},
+		{
+			name:     "http opaque url without host",
+			location: "http:resources/procyon.yaml",
+			wantErr:  errors.New("resolve resource \"http:resources/procyon.yaml\": missing host"),
+		},
+		{
+			name:     "file scheme without path",
+			location: "file:",
+			wantErr:  errors.New("resolve resource \"file:\": empty file location"),
+		},
+		{
+			name:     "file scheme blank path",
+			location: "file:   ",
+			wantErr:  errors.New("resolve resource \"file:   \": empty file location"),
+		},
+		{
+			name:     "file scheme double-slash without path",
+			location: "file://",
+			wantErr:  errors.New("resolve resource \"file://\": empty file location"),
 		},
 		{
 			name:         "path without scheme",

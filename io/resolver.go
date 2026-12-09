@@ -16,6 +16,7 @@ package io
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -48,6 +49,10 @@ func NewDefaultResourceResolver() *DefaultResourceResolver {
 
 // Resolve method resolves a resource from the given location string.
 func (r *DefaultResourceResolver) Resolve(_ context.Context, location string) (Resource, error) {
+	if strings.TrimSpace(location) == "" {
+		return nil, fmt.Errorf("resolve resource %q: empty or blank location", location)
+	}
+
 	resourceUrl, err := url.Parse(location)
 	if err != nil {
 		return nil, fmt.Errorf("resolve resource %q: %w", location, err)
@@ -56,9 +61,19 @@ func (r *DefaultResourceResolver) Resolve(_ context.Context, location string) (R
 	scheme := strings.ToLower(resourceUrl.Scheme)
 	switch scheme {
 	case "", FileScheme:
-		fileLoc := normalizeLocation(resourceUrl)
+		var fileLoc string
+		fileLoc, err = normalizeLocation(resourceUrl)
+
+		if err != nil {
+			return nil, fmt.Errorf("resolve resource %q: %w", location, err)
+		}
+
 		return NewFileResource(fileLoc), nil
 	case HttpScheme, HttpsScheme:
+		if resourceUrl.Host == "" {
+			return nil, fmt.Errorf("resolve resource %q: missing host", location)
+		}
+
 		return NewURLResource(resourceUrl), nil
 	default:
 		return nil, fmt.Errorf("resolve resource %q: unsupported scheme %q", location, scheme)
@@ -66,7 +81,7 @@ func (r *DefaultResourceResolver) Resolve(_ context.Context, location string) (R
 }
 
 // normalizeLocation normalizes the file location from the URL and raw location string.
-func normalizeLocation(url *url.URL) string {
+func normalizeLocation(url *url.URL) (string, error) {
 	fileLoc := url.Path
 	if fileLoc == "" {
 		fileLoc = url.Opaque
@@ -76,5 +91,9 @@ func normalizeLocation(url *url.URL) string {
 		fileLoc = url.Host + fileLoc
 	}
 
-	return filepath.Clean(fileLoc)
+	if strings.TrimSpace(fileLoc) == "" {
+		return "", errors.New("empty file location")
+	}
+
+	return filepath.Clean(fileLoc), nil
 }
