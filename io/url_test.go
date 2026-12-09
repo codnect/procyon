@@ -86,9 +86,12 @@ func TestURLResource_Location(t *testing.T) {
 func TestURLResource_Exists(t *testing.T) {
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/resources/procyon.yaml" {
+		switch r.URL.Path {
+		case "/resources/procyon.yaml":
 			w.WriteHeader(http.StatusOK)
-		} else {
+		case "/resources/no-content.yaml":
+			w.WriteHeader(http.StatusNoContent)
+		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
@@ -100,7 +103,6 @@ func TestURLResource_Exists(t *testing.T) {
 		name string
 		url  string
 
-		wantErr    error
 		wantResult bool
 	}{
 		{
@@ -109,9 +111,13 @@ func TestURLResource_Exists(t *testing.T) {
 			wantResult: true,
 		},
 		{
+			name:       "resource exists with 204 status",
+			url:        fmt.Sprintf("%s/resources/no-content.yaml", testServer.URL),
+			wantResult: true,
+		},
+		{
 			name:       "resource does not exist",
 			url:        fmt.Sprintf("%s/resources/unknown.yaml", testServer.URL),
-			wantErr:    errors.New("resource does not exist"),
 			wantResult: false,
 		},
 	}
@@ -129,6 +135,119 @@ func TestURLResource_Exists(t *testing.T) {
 
 			// then
 			require.Equal(t, tc.wantResult, exists)
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type trackingReadCloser struct {
+	closed bool
+}
+
+func (t *trackingReadCloser) Read(_ []byte) (int, error) {
+	return 0, io.EOF
+}
+
+func (t *trackingReadCloser) Close() error {
+	t.closed = true
+	return nil
+}
+
+func TestURLResource_Exists_ClosesResponseBody(t *testing.T) {
+	testCases := []struct {
+		name           string
+		statusCode     int
+		nilBody        bool
+		requestErr     error
+		wantResult     bool
+		wantBodyClosed bool
+	}{
+		{
+			name:           "200 OK closes body and returns true",
+			statusCode:     http.StatusOK,
+			wantResult:     true,
+			wantBodyClosed: true,
+		},
+		{
+			name:           "201 Created closes body and returns true",
+			statusCode:     http.StatusCreated,
+			wantResult:     true,
+			wantBodyClosed: true,
+		},
+		{
+			name:           "204 No Content closes body and returns true",
+			statusCode:     http.StatusNoContent,
+			wantResult:     true,
+			wantBodyClosed: true,
+		},
+		{
+			name:           "300 Multiple Choices closes body and returns false",
+			statusCode:     http.StatusMultipleChoices,
+			wantResult:     false,
+			wantBodyClosed: true,
+		},
+		{
+			name:           "404 Not Found closes body and returns false",
+			statusCode:     http.StatusNotFound,
+			wantResult:     false,
+			wantBodyClosed: true,
+		},
+		{
+			name:           "500 Internal Server Error closes body and returns false",
+			statusCode:     http.StatusInternalServerError,
+			wantResult:     false,
+			wantBodyClosed: true,
+		},
+		{
+			name:       "nil body does not panic",
+			statusCode: http.StatusOK,
+			nilBody:    true,
+			wantResult: true,
+		},
+		{
+			name:       "request error returns false",
+			requestErr: errors.New("network error"),
+			wantResult: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			resourceUrl, urlErr := url.Parse("http://example.com/resources/procyon.yaml")
+			require.NoError(t, urlErr)
+
+			body := &trackingReadCloser{}
+			urlResource := NewURLResource(resourceUrl)
+			urlResource.httpClient = &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					require.Equal(t, http.MethodHead, req.Method)
+
+					if tc.requestErr != nil {
+						return nil, tc.requestErr
+					}
+
+					resp := &http.Response{
+						StatusCode: tc.statusCode,
+					}
+					if !tc.nilBody {
+						resp.Body = body
+					}
+					return resp, nil
+				}),
+			}
+
+			// when
+			exists := urlResource.Exists()
+
+			// then
+			require.Equal(t, tc.wantResult, exists)
+			require.Equal(t, tc.wantBodyClosed, body.closed)
 		})
 	}
 }

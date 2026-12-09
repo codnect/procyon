@@ -60,12 +60,12 @@ func (u *URLResource) Location() string {
 // Exists method checks if the URL resource exists by making a HEAD request.
 func (u *URLResource) Exists() bool {
 	resp, err := u.httpClient.Head(u.url.String())
-	if err != nil || resp.StatusCode != http.StatusOK {
+	if err != nil {
 		return false
 	}
 
 	if resp.Body != nil {
-		_ = resp.Body.Close()
+		defer resp.Body.Close()
 	}
 
 	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
