@@ -112,7 +112,7 @@ func TestGoVersion_Range(t *testing.T) {
 }
 
 func TestGoVersion_Matches(t *testing.T) {
-	current := runtime.Version()
+	current := parseRuntimeGoVersion(runtime.Version())
 
 	testCases := []struct {
 		name       string
@@ -160,6 +160,124 @@ func TestGoVersion_Matches(t *testing.T) {
 
 			// when
 			result := tc.condition.Matches(ctx, container)
+
+			// then
+			assert.Equal(t, tc.wantResult, result)
+		})
+	}
+}
+
+func TestParseRuntimeGoVersion(t *testing.T) {
+	testCases := []struct {
+		name        string
+		raw         string
+		wantVersion string
+	}{
+		{
+			name:        "standard release version",
+			raw:         "go1.24.0",
+			wantVersion: "go1.24.0",
+		},
+		{
+			name:        "release candidate version",
+			raw:         "go1.24rc1",
+			wantVersion: "go1.24rc1",
+		},
+		{
+			name:        "version with GOEXPERIMENT suffix",
+			raw:         "go1.24.0 X:rangefunc",
+			wantVersion: "go1.24.0",
+		},
+		{
+			name:        "devel build version",
+			raw:         "devel go1.25-abc1234 Tue Jan 1 00:00:00 2025 +0000",
+			wantVersion: "go1.25-abc1234",
+		},
+		{
+			name:        "devel patch build version",
+			raw:         "devel go1.25.1-abc1234 Tue Jan 1 00:00:00 2025 +0000",
+			wantVersion: "go1.25.1-abc1234",
+		},
+		{
+			name:        "custom suffixed version",
+			raw:         "go1.24.0-custom",
+			wantVersion: "go1.24.0-custom",
+		},
+		{
+			name:        "devel without version token",
+			raw:         "devel",
+			wantVersion: "",
+		},
+		{
+			name:        "invalid version",
+			raw:         "invalid",
+			wantVersion: "",
+		},
+		{
+			name:        "empty version",
+			raw:         "",
+			wantVersion: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+
+			// when
+			parsed := parseRuntimeGoVersion(tc.raw)
+
+			// then
+			assert.Equal(t, tc.wantVersion, parsed)
+		})
+	}
+}
+
+func TestGoVersion_MatchesVersion(t *testing.T) {
+	testCases := []struct {
+		name           string
+		runtimeVersion string
+		condition      *GoVersion
+		wantResult     bool
+	}{
+		{
+			name:           "matches GOEXPERIMENT version equal or newer",
+			runtimeVersion: "go1.24.0 X:rangefunc",
+			condition:      OnGoVersion("1.24"),
+			wantResult:     true,
+		},
+		{
+			name:           "does not match GOEXPERIMENT version as older",
+			runtimeVersion: "go1.24.0 X:rangefunc",
+			condition:      OnGoVersion("1.24").Range(OlderThan),
+			wantResult:     false,
+		},
+		{
+			name:           "matches devel version equal or newer",
+			runtimeVersion: "devel go1.25-abc1234 Tue Jan 1 00:00:00 2025 +0000",
+			condition:      OnGoVersion("1.25"),
+			wantResult:     true,
+		},
+		{
+			name:           "matches devel version older than newer target",
+			runtimeVersion: "devel go1.25-abc1234 Tue Jan 1 00:00:00 2025 +0000",
+			condition:      OnGoVersion("1.26").Range(OlderThan),
+			wantResult:     true,
+		},
+		{
+			name:           "does not match invalid runtime version",
+			runtimeVersion: "invalid",
+			condition:      OnGoVersion("1.24"),
+			wantResult:     false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+
+			// when
+			result := tc.condition.matchesVersion(tc.runtimeVersion)
 
 			// then
 			assert.Equal(t, tc.wantResult, result)
