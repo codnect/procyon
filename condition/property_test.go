@@ -39,6 +39,30 @@ func TestProperty_Matches(t *testing.T) {
 			wantResult: false,
 		},
 		{
+			name: "does not match without specified property names",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+
+				err := container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnProperty(),
+			wantResult: false,
+		},
+		{
+			name: "does not match blank property name",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+
+				err := container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnProperty("   "),
+			wantResult: false,
+		},
+		{
 			name: "does not match missing property",
 			ctx:  context.Background(),
 			preCondition: func(container component.Container) {
@@ -136,6 +160,41 @@ func TestProperty_Matches(t *testing.T) {
 			wantResult: true,
 		},
 		{
+			name: "matches property with trailing-dot prefix",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+				propSource := config.NewMapPropertySource("anyMapSource", map[string]any{
+					"metrics.enabled": true,
+				})
+
+				env.PropertySources().PushFront(propSource)
+
+				err := container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnProperty("enabled").Prefix("metrics."),
+			wantResult: true,
+		},
+		{
+			name: "matches expanded placeholder property value",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+				propSource := config.NewMapPropertySource("anyMapSource", map[string]any{
+					"app.port":    "8080",
+					"server.port": "${app.port}",
+				})
+
+				env.PropertySources().PushFront(propSource)
+
+				err := container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnProperty("server.port").Equals("8080"),
+			wantResult: true,
+		},
+		{
 			name: "matches multiple properties",
 			ctx:  context.Background(),
 			preCondition: func(container component.Container) {
@@ -228,6 +287,30 @@ func TestMissingProperty_Matches(t *testing.T) {
 			wantResult: false,
 		},
 		{
+			name: "does not match without specified property names",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+
+				err := container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnMissingProperty(),
+			wantResult: false,
+		},
+		{
+			name: "does not match blank property name",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+
+				err := container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnMissingProperty("   "),
+			wantResult: false,
+		},
+		{
 			name: "matches missing property",
 			ctx:  context.Background(),
 			preCondition: func(container component.Container) {
@@ -300,6 +383,23 @@ func TestMissingProperty_Matches(t *testing.T) {
 				assert.NoError(t, err)
 			},
 			condition:  OnMissingProperty("enabled").Prefix("metrics"),
+			wantResult: false,
+		},
+		{
+			name: "does not match existing property with trailing-dot prefix",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				env := procyon.NewEnvironment()
+				propSource := config.NewMapPropertySource("anyMapSource", map[string]any{
+					"metrics.enabled": true,
+				})
+
+				env.PropertySources().PushFront(propSource)
+
+				err := container.RegisterSingleton("environment", env)
+				assert.NoError(t, err)
+			},
+			condition:  OnMissingProperty("enabled").Prefix("metrics."),
 			wantResult: false,
 		},
 		{

@@ -17,6 +17,7 @@ package condition
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"go.codnect.io/procyon/component"
 	"go.codnect.io/procyon/runtime"
@@ -55,21 +56,40 @@ func (p *Property) Equals(value string) *Property {
 
 // Matches reports whether all configured properties satisfy the condition.
 func (p *Property) Matches(ctx context.Context, container component.Container) bool {
+	if len(p.names) == 0 {
+		return false
+	}
+
 	env, err := component.ResolveType[runtime.Environment](ctx, container)
-	if err != nil {
+	if err != nil || env == nil {
+		return false
+	}
+
+	resolver := env.PropertyResolver()
+	if resolver == nil {
 		return false
 	}
 
 	for _, name := range p.names {
 		key := propertyKey(p.prefix, name)
+		if key == "" {
+			return false
+		}
 
-		value, ok := env.PropertyResolver().Lookup(key)
+		value, ok := resolver.Lookup(key)
 		if !ok {
 			return false
 		}
 
-		if p.hasValue && fmt.Sprint(value) != p.value {
-			return false
+		if p.hasValue {
+			resolvedValue := fmt.Sprint(value)
+			if strValue, isString := value.(string); isString {
+				resolvedValue = resolver.Expand(strValue)
+			}
+
+			if resolvedValue != p.value {
+				return false
+			}
 		}
 	}
 
@@ -100,15 +120,27 @@ func (p *MissingProperty) Prefix(prefix string) *MissingProperty {
 
 // Matches reports whether all configured properties are missing.
 func (p *MissingProperty) Matches(ctx context.Context, container component.Container) bool {
+	if len(p.names) == 0 {
+		return false
+	}
+
 	env, err := component.ResolveType[runtime.Environment](ctx, container)
-	if err != nil {
+	if err != nil || env == nil {
+		return false
+	}
+
+	resolver := env.PropertyResolver()
+	if resolver == nil {
 		return false
 	}
 
 	for _, name := range p.names {
 		key := propertyKey(p.prefix, name)
+		if key == "" {
+			return false
+		}
 
-		if _, ok := env.PropertyResolver().Lookup(key); ok {
+		if _, ok := resolver.Lookup(key); ok {
 			return false
 		}
 	}
@@ -117,6 +149,12 @@ func (p *MissingProperty) Matches(ctx context.Context, container component.Conta
 }
 
 func propertyKey(prefix string, name string) string {
+	prefix = strings.TrimRight(strings.TrimSpace(prefix), ".")
+	name = strings.TrimLeft(strings.TrimSpace(name), ".")
+	if name == "" {
+		return ""
+	}
+
 	if prefix == "" {
 		return name
 	}
