@@ -21,49 +21,53 @@ import (
 	"path/filepath"
 )
 
-// FileResource struct represents a file-based resource.
+var _ Resource = (*FileResource)(nil)
+
+// FileResource represents a resource on the local filesystem.
 type FileResource struct {
-	fileSystem fs.FS
-	name       string
-	path       string
+	path string
 }
 
-// NewFileResource function creates a new FileResource with the given file path.
+// NewFileResource creates a new FileResource for the given path.
 func NewFileResource(path string) *FileResource {
-	dir, fileName := filepath.Split(path)
-	fileSystem := os.DirFS(dir)
 	return &FileResource{
-		fileSystem: fileSystem,
-		name:       fileName,
-		path:       path,
+		path: path,
 	}
 }
 
-// Name method returns the name of the file resource.
+// Name returns the base name of the file resource.
 func (r *FileResource) Name() string {
-	return r.name
+	if r.path == "" {
+		return ""
+	}
+
+	return filepath.Base(filepath.Clean(r.path))
 }
 
-// Location method returns the location of the file resource.
+// Location returns the original path of the file resource.
 func (r *FileResource) Location() string {
 	return r.path
 }
 
-// Exists method checks if the file resource exists.
+// Exists reports whether the file resource exists and can be statted.
 func (r *FileResource) Exists() bool {
-	if _, err := fs.Stat(r.fileSystem, r.name); err != nil {
-		return false
-	}
-
-	return true
+	_, err := os.Stat(r.path)
+	return err == nil
 }
 
-// Reader method opens the file resource and returns an io.ReadCloser.
+// Reader opens the file resource for reading.
+// The caller is responsible for closing the returned reader.
 func (r *FileResource) Reader() (io.ReadCloser, error) {
 	return r.File()
 }
 
-// File method opens the file resource and returns a fs.File.
+// File opens the file resource and returns an fs.File.
+// The caller is responsible for closing the returned file.
 func (r *FileResource) File() (fs.File, error) {
-	return r.fileSystem.Open(r.name)
+	file, err := os.Open(r.path)
+	if err != nil {
+		return nil, err
+	}
+
+	return file, nil
 }
