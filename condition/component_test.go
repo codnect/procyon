@@ -31,6 +31,11 @@ type AnyComponent struct {
 
 func (a AnyComponent) AnyMethod() {}
 
+type AnotherComponent struct {
+}
+
+func (a AnotherComponent) AnyMethod() {}
+
 func TestComponent_Matches(t *testing.T) {
 	testCases := []struct {
 		name         string
@@ -82,6 +87,19 @@ func TestComponent_Matches(t *testing.T) {
 			ctx:  context.Background(),
 			preCondition: func(container component.Container) {
 				err := container.RegisterSingleton("anyComponent", AnyComponent{})
+				assert.NoError(t, err)
+			},
+			condition:  OnComponent[AnyInterface](),
+			wantResult: true,
+		},
+		{
+			name: "matches interface component when multiple candidates exist",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				err := container.RegisterSingleton("first", AnyComponent{})
+				assert.NoError(t, err)
+
+				err = container.RegisterSingleton("second", AnotherComponent{})
 				assert.NoError(t, err)
 			},
 			condition:  OnComponent[AnyInterface](),
@@ -163,6 +181,19 @@ func TestMissingComponent_Matches(t *testing.T) {
 			condition:  OnMissingComponent[AnyInterface](),
 			wantResult: false,
 		},
+		{
+			name: "does not match interface component when multiple candidates exist",
+			ctx:  context.Background(),
+			preCondition: func(container component.Container) {
+				err := container.RegisterSingleton("first", AnyComponent{})
+				assert.NoError(t, err)
+
+				err = container.RegisterSingleton("second", AnotherComponent{})
+				assert.NoError(t, err)
+			},
+			condition:  OnMissingComponent[AnyInterface](),
+			wantResult: false,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -181,4 +212,66 @@ func TestMissingComponent_Matches(t *testing.T) {
 			assert.Equal(t, tc.wantResult, result)
 		})
 	}
+}
+
+func TestComponentConditions_DoNotInstantiateDefinitions(t *testing.T) {
+	testCases := []struct {
+		name       string
+		condition  component.Condition
+		wantResult bool
+	}{
+		{
+			name:       "OnComponent by type does not invoke constructor",
+			condition:  OnComponent[AnyComponent](),
+			wantResult: true,
+		},
+		{
+			name:       "OnComponentName does not invoke constructor",
+			condition:  OnComponentName("lazyComponent"),
+			wantResult: true,
+		},
+		{
+			name:       "OnMissingComponent by type does not invoke constructor",
+			condition:  OnMissingComponent[AnyComponent](),
+			wantResult: false,
+		},
+		{
+			name:       "OnMissingComponentName does not invoke constructor",
+			condition:  OnMissingComponentName("lazyComponent"),
+			wantResult: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			container := component.NewStandardContainer()
+			instantiated := false
+
+			def, err := component.MakeDefinition(func() AnyComponent {
+				instantiated = true
+				return AnyComponent{}
+			}, component.WithName("lazyComponent"))
+			assert.NoError(t, err)
+			assert.NoError(t, container.RegisterDefinition(def))
+
+			// when
+			result := tc.condition.Matches(context.Background(), container)
+
+			// then
+			assert.Equal(t, tc.wantResult, result)
+			assert.False(t, instantiated)
+		})
+	}
+}
+
+func TestComponentConditions_NilContainer(t *testing.T) {
+	// given
+	ctx := context.Background()
+
+	// when & then
+	assert.False(t, OnComponent[AnyComponent]().Matches(ctx, nil))
+	assert.False(t, OnComponentName("anyComponent").Matches(ctx, nil))
+	assert.False(t, OnMissingComponent[AnyComponent]().Matches(ctx, nil))
+	assert.False(t, OnMissingComponentName("anyComponent").Matches(ctx, nil))
 }
