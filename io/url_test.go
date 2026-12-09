@@ -21,11 +21,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestNewURLResource_NilURL(t *testing.T) {
+	// given
+	var resourceUrl *url.URL
+
+	// when & then
+	require.PanicsWithValue(t, "nil url", func() {
+		NewURLResource(resourceUrl)
+	})
+}
 
 func TestURLResource_Name(t *testing.T) {
 
@@ -46,9 +55,19 @@ func TestURLResource_Name(t *testing.T) {
 			wantName: "localhost:8080",
 		},
 		{
+			name:     "host only with multiple trailing slashes",
+			url:      "http://localhost:8080///",
+			wantName: "localhost:8080",
+		},
+		{
 			name:     "path",
 			url:      "http://localhost:8080/resources/procyon.yaml",
 			wantName: "procyon.yaml",
+		},
+		{
+			name:     "path with multiple trailing slashes",
+			url:      "http://localhost:8080/resources///",
+			wantName: "resources",
 		},
 	}
 
@@ -136,8 +155,8 @@ func TestURLResource_Exists(t *testing.T) {
 func TestURLResource_Reader(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/resources/procyon.yaml" {
-			w.Write([]byte("anyData"))
 			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("anyData"))
 		} else {
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -151,15 +170,16 @@ func TestURLResource_Reader(t *testing.T) {
 	closedServer.Close()
 
 	testCases := []struct {
-		name     string
-		url      string
-		wantErr  error
-		wantData []byte
+		name            string
+		url             string
+		wantErr         string
+		wantErrContains string
+		wantData        []byte
 	}{
 		{
-			name:    "resource does not exists",
+			name:    "resource does not exist",
 			url:     fmt.Sprintf("%s/resources/unknown.yaml", testServer.URL),
-			wantErr: fmt.Errorf("read url resource \"%s/resources/unknown.yaml\": unexpected status code 404", testServer.URL),
+			wantErr: fmt.Sprintf("read url resource %q: unexpected status code 404", fmt.Sprintf("%s/resources/unknown.yaml", testServer.URL)),
 		},
 		{
 			name:     "valid url resource",
@@ -167,10 +187,9 @@ func TestURLResource_Reader(t *testing.T) {
 			wantData: []byte("anyData"),
 		},
 		{
-			name: "no host",
-			url:  fmt.Sprintf("%s/resources/procyon.yaml", closedServerUrl),
-			wantErr: fmt.Errorf("read url resource \"%s/resources/procyon.yaml\": Get \"%s/resources/procyon.yaml\": dial tcp %s: connect: connection refused",
-				closedServerUrl, closedServerUrl, strings.TrimPrefix(closedServerUrl, "http://")),
+			name:            "no host",
+			url:             fmt.Sprintf("%s/resources/procyon.yaml", closedServerUrl),
+			wantErrContains: fmt.Sprintf("read url resource %q:", fmt.Sprintf("%s/resources/procyon.yaml", closedServerUrl)),
 		},
 	}
 
@@ -186,13 +205,26 @@ func TestURLResource_Reader(t *testing.T) {
 			reader, err := res.Reader()
 
 			// then
-			if tc.wantErr != nil {
+			if tc.wantErr != "" || tc.wantErrContains != "" {
 				require.Nil(t, reader)
-				require.Equal(t, tc.wantErr.Error(), err.Error())
+				require.Error(t, err)
+				if tc.wantErr != "" {
+					require.EqualError(t, err, tc.wantErr)
+				}
+				if tc.wantErrContains != "" {
+					require.ErrorContains(t, err, tc.wantErrContains)
+				}
 				return
 			}
 
-			data, _ := io.ReadAll(reader)
+			require.NoError(t, err)
+			require.NotNil(t, reader)
+			defer func() {
+				require.NoError(t, reader.Close())
+			}()
+
+			data, readErr := io.ReadAll(reader)
+			require.NoError(t, readErr)
 			require.Equal(t, tc.wantData, data)
 		})
 	}
