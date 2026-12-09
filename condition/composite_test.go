@@ -81,6 +81,36 @@ func TestComposite_Matches(t *testing.T) {
 			condition:  None(),
 			wantResult: true,
 		},
+		{
+			name:       "all ignores nil child conditions",
+			condition:  All(AnyCondition{true}, nil),
+			wantResult: true,
+		},
+		{
+			name:       "all with only nil child condition matches",
+			condition:  All(nil),
+			wantResult: true,
+		},
+		{
+			name:       "any ignores nil child conditions and matches",
+			condition:  Any(nil, AnyCondition{true}),
+			wantResult: true,
+		},
+		{
+			name:       "any with only nil child condition does not match",
+			condition:  Any(nil),
+			wantResult: false,
+		},
+		{
+			name:       "none ignores nil child conditions and matches",
+			condition:  None(nil, AnyCondition{false}),
+			wantResult: true,
+		},
+		{
+			name:       "none ignores nil child conditions and does not match when one matches",
+			condition:  None(nil, AnyCondition{true}),
+			wantResult: false,
+		},
 	}
 
 	for _, tc := range testCases {

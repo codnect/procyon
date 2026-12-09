@@ -40,6 +40,18 @@ func TestResource_Matches(t *testing.T) {
 			wantResult: false,
 		},
 		{
+			name: "does not match without specified locations",
+			ctx:  context.Background(),
+			preCondition: func(ctx context.Context, container component.Container) {
+				resolver := new(AnyMockResourceResolver)
+
+				err := container.RegisterSingleton("resourceResolver", resolver)
+				require.NoError(t, err)
+			},
+			condition:  OnResource(),
+			wantResult: false,
+		},
+		{
 			name: "does not match missing resource",
 			ctx:  context.Background(),
 			preCondition: func(ctx context.Context, container component.Container) {

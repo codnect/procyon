@@ -72,6 +72,10 @@ func None(conditions ...component.Condition) *Composite {
 // logical operation.
 func (c *Composite) Matches(ctx context.Context, container component.Container) bool {
 	for _, condition := range c.conditions {
+		if condition == nil {
+			continue
+		}
+
 		matched := condition.Matches(ctx, container)
 
 		switch c.mode {
