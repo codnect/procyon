@@ -60,8 +60,7 @@ type HierarchicalContainer interface {
 	// ParentContainer returns the parent container, or nil if there is no parent.
 	ParentContainer() Container
 
-	// SetParentContainer sets the parent container. It panics if the provided parent is nil
-	// or if the container is already associated with a different parent.
+	// SetParentContainer panics on a nil parent, a different existing parent or a cycle.
 	SetParentContainer(container Container)
 }
 
@@ -123,23 +122,67 @@ func NewStandardContainer() *StandardContainer {
 	}
 }
 
+// A change anywhere in a parent chain can invalidate another container's
+// cycle check. Validate outside the lock so custom ParentContainer methods
+// can call back into the container.
+var hierarchy struct {
+	sync.RWMutex
+	version uint64
+}
+
 // ParentContainer returns the parent container, or nil if there is no parent.
 func (d *StandardContainer) ParentContainer() Container {
+	hierarchy.RLock()
+	defer hierarchy.RUnlock()
 	return d.parent
 }
 
-// SetParentContainer sets the parent container. It panics if the provided parent is nil
-// or if the container is already associated with a different parent.
+// SetParentContainer panics on a nil parent, a different existing parent or a cycle.
 func (d *StandardContainer) SetParentContainer(parent Container) {
 	if parent == nil {
 		panic("nil parent container")
 	}
 
-	if d.parent != nil && d.parent != parent {
-		panic("already associated with a parent container")
-	}
+	for {
+		hierarchy.RLock()
+		current, version := d.parent, hierarchy.version
+		hierarchy.RUnlock()
+		if current != nil {
+			if current != parent {
+				panic("already associated with a parent container")
+			}
+			return
+		}
 
-	d.parent = parent
+		d.checkParentChain(parent)
+
+		hierarchy.Lock()
+		if hierarchy.version == version {
+			d.parent = parent
+			hierarchy.version++
+			hierarchy.Unlock()
+			return
+		}
+		hierarchy.Unlock()
+	}
+}
+
+func (d *StandardContainer) checkParentChain(parent Container) {
+	seen := map[Container]struct{}{d: {}}
+	for parent != nil {
+		ancestor, ok := parent.(HierarchicalContainer)
+		if !ok {
+			return
+		}
+		// Custom containers can be values with non-comparable fields.
+		if reflect.ValueOf(parent).Comparable() {
+			if _, exists := seen[parent]; exists {
+				panic("parent container cycle")
+			}
+			seen[parent] = struct{}{}
+		}
+		parent = ancestor.ParentContainer()
+	}
 }
 
 // RegisterDefinition registers a new component definition.
@@ -320,20 +363,36 @@ func (d *StandardContainer) RemoveSingleton(name string) error {
 // DestroySingletons destroys all registered singletons in reverse creation order.
 // For each singleton, its dependents are recursively destroyed first.
 func (d *StandardContainer) DestroySingletons() {
+	// Detach this batch before calling Dispose. Registrations made during
+	// disposal belong to the next batch, even when a name is reused.
 	d.muSingletons.Lock()
-	defer d.muSingletons.Unlock()
-
-	destroyed := make(map[string]struct{}, len(d.singletonOrder))
-
-	for i := len(d.singletonOrder) - 1; i >= 0; i-- {
-		d.destroySingleton(d.singletonOrder[i], destroyed)
-	}
-
-	clear(d.singletons)
+	singletons, order, dependents := d.singletons, d.singletonOrder, d.dependents
+	d.singletons = make(map[string]any)
+	d.singletonOrder = nil
+	d.dependents = make(map[string]map[string]struct{})
 	clear(d.typesOfSingletons)
-	clear(d.dependents)
 	clear(d.dependencies)
-	d.singletonOrder = d.singletonOrder[:0]
+	d.muSingletons.Unlock()
+
+	visited := make(map[string]struct{}, len(order))
+	var destroy func(string)
+	destroy = func(name string) {
+		if _, done := visited[name]; done {
+			return
+		}
+		visited[name] = struct{}{}
+		for dependent := range dependents[name] {
+			destroy(dependent)
+		}
+		if disposable, ok := singletons[name].(Disposable); ok {
+			if err := disposable.Dispose(); err != nil {
+				log.Warn("Failed to dispose singleton '{}'", name, err)
+			}
+		}
+	}
+	for _, name := range slices.Backward(order) {
+		destroy(name)
+	}
 }
 
 // SingletonNames returns a slice of all registered singleton names.
@@ -342,32 +401,6 @@ func (d *StandardContainer) SingletonNames() []string {
 	defer d.muSingletons.RUnlock()
 
 	return slices.Collect(maps.Keys(d.singletons))
-}
-
-// destroySingleton recursively destroys a singleton and its dependents first.
-// Must be called while holding muSingletons lock.
-func (d *StandardContainer) destroySingleton(name string, destroyed map[string]struct{}) {
-	if _, done := destroyed[name]; done {
-		return
-	}
-
-	// destroy dependents first (components that depend on this one)
-	for dependent := range d.dependents[name] {
-		d.destroySingleton(dependent, destroyed)
-	}
-
-	destroyed[name] = struct{}{}
-
-	singleton, exists := d.singletons[name]
-	if !exists {
-		return
-	}
-
-	if disposable, ok := singleton.(Disposable); ok {
-		if err := disposable.Dispose(); err != nil {
-			log.Warn("Failed to dispose singleton '{}'", name, err)
-		}
-	}
 }
 
 // CanResolve checks if a component with the given name is resolvable.
@@ -392,8 +425,8 @@ func (d *StandardContainer) CanResolve(name string) bool {
 		return true
 	}
 
-	if d.parent != nil {
-		return d.parent.CanResolve(name)
+	if parent := d.ParentContainer(); parent != nil {
+		return parent.CanResolve(name)
 	}
 
 	return false
@@ -423,8 +456,8 @@ func (d *StandardContainer) CanResolveType(typ reflect.Type) bool {
 	}
 	d.muDefinitions.RUnlock()
 
-	if d.parent != nil {
-		return d.parent.CanResolveType(typ)
+	if parent := d.ParentContainer(); parent != nil {
+		return parent.CanResolveType(typ)
 	}
 
 	return false
@@ -449,8 +482,8 @@ func (d *StandardContainer) Resolve(ctx context.Context, name string) (any, erro
 
 	def, defExists := d.Definition(name)
 	if !defExists {
-		if d.parent != nil {
-			return d.parent.Resolve(ctx, name)
+		if parent := d.ParentContainer(); parent != nil {
+			return parent.Resolve(ctx, name)
 		}
 
 		return nil, fmt.Errorf("resolve %q: %w", name, ErrNotFound)
@@ -522,8 +555,8 @@ func (d *StandardContainer) ResolveType(ctx context.Context, typ reflect.Type) (
 		return d.Resolve(ctx, definitions[0].Name())
 	}
 
-	if d.parent != nil {
-		return d.parent.ResolveType(ctx, typ)
+	if parent := d.ParentContainer(); parent != nil {
+		return parent.ResolveType(ctx, typ)
 	}
 
 	return nil, fmt.Errorf("resolve type %s: %w", typ, ErrNotFound)
@@ -598,14 +631,14 @@ func (d *StandardContainer) ResolveAll(ctx context.Context, typ reflect.Type) ([
 		}
 	}
 
-	if d.parent != nil {
-		for _, name := range d.parent.DefinitionNamesOf(typ) {
+	if parent := d.ParentContainer(); parent != nil {
+		for _, name := range parent.DefinitionNamesOf(typ) {
 			if _, already := resolvedNames[name]; already {
 				continue
 			}
 
 			resolvedNames[name] = struct{}{}
-			instance, err := d.parent.Resolve(ctx, name)
+			instance, err := parent.Resolve(ctx, name)
 			if err != nil {
 				return nil, err
 			}
@@ -613,12 +646,12 @@ func (d *StandardContainer) ResolveAll(ctx context.Context, typ reflect.Type) ([
 			instances = append(instances, instance)
 		}
 
-		for _, name := range d.parent.SingletonNames() {
+		for _, name := range parent.SingletonNames() {
 			if _, already := resolvedNames[name]; already {
 				continue
 			}
 
-			singleton, exists := d.parent.Singleton(name)
+			singleton, exists := parent.Singleton(name)
 			if !exists {
 				continue
 			}
@@ -917,9 +950,10 @@ func (d *StandardContainer) initialize(ctx context.Context, name string, instanc
 // Returns the processed object or an error.
 func (d *StandardContainer) applyBeforeInitProcessors(ctx context.Context, name string, instance any) (any, error) {
 	d.muProcessors.RLock()
-	defer d.muProcessors.RUnlock()
+	processors := slices.Clone(d.beforeInitProcessors)
+	d.muProcessors.RUnlock()
 
-	for _, processor := range d.beforeInitProcessors {
+	for _, processor := range processors {
 		result, err := processor.ProcessBeforeInit(ctx, name, instance)
 
 		if err != nil {
@@ -940,9 +974,10 @@ func (d *StandardContainer) applyBeforeInitProcessors(ctx context.Context, name 
 // Returns the processed object or an error.
 func (d *StandardContainer) applyAfterInitProcessors(ctx context.Context, name string, instance any) (any, error) {
 	d.muProcessors.RLock()
-	defer d.muProcessors.RUnlock()
+	processors := slices.Clone(d.afterInitProcessors)
+	d.muProcessors.RUnlock()
 
-	for _, processor := range d.afterInitProcessors {
+	for _, processor := range processors {
 		result, err := processor.ProcessAfterInit(ctx, name, instance)
 
 		if err != nil {

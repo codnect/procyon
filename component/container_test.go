@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1481,6 +1482,57 @@ func TestStandardContainer_SetParentContainer(t *testing.T) {
 	}
 }
 
+func TestStandardContainer_RejectsParentCycles(t *testing.T) {
+	root, middle, leaf := NewStandardContainer(), NewStandardContainer(), NewStandardContainer()
+	middle.SetParentContainer(root)
+	leaf.SetParentContainer(middle)
+
+	require.Panics(t, func() { root.SetParentContainer(root) })
+	require.Panics(t, func() { root.SetParentContainer(leaf) })
+	assert.Nil(t, root.ParentContainer())
+}
+
+type parentWithHook struct {
+	*StandardContainer
+	onRead func()
+}
+
+func (p parentWithHook) ParentContainer() Container {
+	parent := p.StandardContainer.ParentContainer()
+	p.onRead()
+	return parent
+}
+
+func TestStandardContainer_RechecksParentChainAfterConcurrentChange(t *testing.T) {
+	child, parent := NewStandardContainer(), NewStandardContainer()
+	// Make the opposite link just after the first read sees no parent.
+	hook := parentWithHook{parent, sync.OnceFunc(func() {
+		parent.SetParentContainer(child)
+	})}
+
+	require.PanicsWithValue(t, "parent container cycle", func() {
+		child.SetParentContainer(hook)
+	})
+	assert.Nil(t, child.ParentContainer())
+	assert.Same(t, child, parent.ParentContainer())
+}
+
+func TestStandardContainer_ConcurrentParentResolution(t *testing.T) {
+	child, parent := NewStandardContainer(), NewStandardContainer()
+	require.NoError(t, parent.RegisterSingleton("service", NewAnyPointerComponent()))
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		child.SetParentContainer(parent)
+	}()
+	_, _ = child.Resolve(t.Context(), "service")
+	wg.Wait()
+	_, err := child.Resolve(t.Context(), "service")
+	require.NoError(t, err)
+}
+
 func TestStandardContainer_RegisterResolvable(t *testing.T) {
 	rAnyType := reflect.TypeFor[*AnyPointerComponent]()
 	anyComponent := &AnyPointerComponent{}
@@ -1685,6 +1737,43 @@ func TestStandardContainer_DestroySingletons(t *testing.T) {
 	}
 }
 
+type disposeFunc func() error
+
+func (f disposeFunc) Dispose() error { return f() }
+
+func TestStandardContainer_DisposeCanRegisterSingleton(t *testing.T) {
+	container := NewStandardContainer()
+	replacement := NewAnyPointerComponent()
+	require.NoError(t, container.RegisterSingleton("service", disposeFunc(func() error {
+		require.True(t, container.muSingletons.TryLock(), "Dispose runs under the singleton lock")
+		container.muSingletons.Unlock()
+		assert.Empty(t, container.SingletonNames())
+		return container.RegisterSingleton("service", replacement)
+	})))
+
+	container.DestroySingletons()
+	got, ok := container.Singleton("service")
+	require.True(t, ok)
+	assert.Same(t, replacement, got)
+}
+
+func TestStandardContainer_DestroySingletonsWithCycle(t *testing.T) {
+	container := NewStandardContainer()
+	var disposed []string
+	for _, name := range []string{"dependent", "dependency", "last"} {
+		require.NoError(t, container.RegisterSingleton(name, disposeFunc(func() error {
+			disposed = append(disposed, name)
+			return nil
+		})))
+	}
+	container.registerDependency("dependent", "dependency")
+	container.registerDependency("dependency", "dependent")
+
+	container.DestroySingletons()
+	container.DestroySingletons()
+	assert.Equal(t, []string{"last", "dependent", "dependency"}, disposed)
+}
+
 func TestStandardContainer_SingletonNames(t *testing.T) {
 	testCases := []struct {
 		name         string
@@ -1780,6 +1869,40 @@ func TestStandardContainer_Scope(t *testing.T) {
 			require.Equal(t, tc.wantScope, scope)
 		})
 	}
+}
+
+func TestStandardContainer_ProcessorsCanRegisterDuringInit(t *testing.T) {
+	container := NewStandardContainer()
+	before, nextBefore := &AnyMockBeforeInitProcessor{}, &AnyMockBeforeInitProcessor{}
+	after, nextAfter := &AnyMockAfterInitProcessor{}, &AnyMockAfterInitProcessor{}
+	require.NoError(t, container.UseBeforeInitProcessor(before))
+	require.NoError(t, container.UseAfterInitProcessor(after))
+
+	instance := NewAnySimpleComponent()
+	before.On("ProcessBeforeInit", mock.Anything, "first", instance).Run(func(mock.Arguments) {
+		require.True(t, container.muProcessors.TryLock())
+		container.muProcessors.Unlock()
+		require.NoError(t, container.UseBeforeInitProcessor(nextBefore))
+	}).Return(instance, nil)
+	after.On("ProcessAfterInit", mock.Anything, "first", instance).Run(func(mock.Arguments) {
+		require.True(t, container.muProcessors.TryLock())
+		container.muProcessors.Unlock()
+		require.NoError(t, container.UseAfterInitProcessor(nextAfter))
+	}).Return(instance, nil)
+
+	_, err := container.initialize(t.Context(), "first", instance)
+	require.NoError(t, err)
+
+	for _, processor := range []*AnyMockBeforeInitProcessor{before, nextBefore} {
+		processor.On("ProcessBeforeInit", mock.Anything, "second", instance).Return(instance, nil)
+	}
+	for _, processor := range []*AnyMockAfterInitProcessor{after, nextAfter} {
+		processor.On("ProcessAfterInit", mock.Anything, "second", instance).Return(instance, nil)
+	}
+	_, err = container.initialize(t.Context(), "second", instance)
+	require.NoError(t, err)
+	nextBefore.AssertExpectations(t)
+	nextAfter.AssertExpectations(t)
 }
 
 func TestStandardContainer_UseBeforeInitProcessor(t *testing.T) {

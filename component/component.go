@@ -33,8 +33,9 @@ var (
 
 // Component represents a registered component and holds its definition.
 type Component struct {
-	definition *Definition
-	conditions []Condition
+	definition   *Definition
+	muConditions sync.RWMutex
+	conditions   []Condition
 }
 
 // Create creates a new component instance with the given definition.
@@ -45,13 +46,15 @@ func Create(def *Definition, cond ...Condition) *Component {
 
 	return &Component{
 		definition: def,
-		conditions: cond,
+		conditions: slices.Clone(cond),
 	}
 }
 
 // attachCondition attaches a condition to the component.
 func (c *Component) attachCondition(cond Condition) {
 	if cond != nil {
+		c.muConditions.Lock()
+		defer c.muConditions.Unlock()
 		c.conditions = append(c.conditions, cond)
 	}
 }
@@ -63,6 +66,8 @@ func (c *Component) Definition() *Definition {
 
 // Conditions returns the component's condition list.
 func (c *Component) Conditions() []Condition {
+	c.muConditions.RLock()
+	defer c.muConditions.RUnlock()
 	return slices.Clone(c.conditions)
 }
 
@@ -85,15 +90,15 @@ func Register(fn ConstructorFunc, opts ...DefinitionOption) *Registration {
 		panic("component: nil constructor function")
 	}
 
-	muComponents.Lock()
-	defer muComponents.Unlock()
-
 	def, err := MakeDefinition(fn, opts...)
 	if err != nil {
 		panic(fmt.Sprintf("component: %s", err))
 	}
 
 	name := def.Name()
+
+	muComponents.Lock()
+	defer muComponents.Unlock()
 
 	if _, dup := components[name]; dup {
 		panic(fmt.Sprintf("component: duplicate component name '%s'", name))
@@ -111,10 +116,10 @@ func Register(fn ConstructorFunc, opts ...DefinitionOption) *Registration {
 // It returns an error if the component is not found, if there is a type mismatch, or if construction fails.
 func Load[T any](name string, args ...any) (T, error) {
 	muComponents.RLock()
-	defer muComponents.RUnlock()
+	component, exists := components[name]
+	muComponents.RUnlock()
 
 	var zeroVal T
-	component, exists := components[name]
 	if !exists {
 		return zeroVal, fmt.Errorf("load component %q: %w", name, ErrNotFound)
 	}
