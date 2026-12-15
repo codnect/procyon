@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -199,6 +200,42 @@ func TestRegister(t *testing.T) {
 			require.Len(t, component.Conditions(), len(tc.wantConditions))
 		})
 	}
+}
+
+func TestLoad_ConstructorCanRegisterComponent(t *testing.T) {
+	clear(components)
+	t.Cleanup(func() { clear(components) })
+
+	Register(func() AnySimpleComponent {
+		require.True(t, muComponents.TryLock(), "constructor runs under the registry lock")
+		muComponents.Unlock()
+		Register(NewAnyPointerComponent)
+		return NewAnySimpleComponent()
+	})
+
+	_, err := Load[AnySimpleComponent]("anySimpleComponent")
+	require.NoError(t, err)
+	_, err = Load[*AnyPointerComponent]("anyPointerComponent")
+	require.NoError(t, err)
+}
+
+func TestRegistration_ConcurrentConditions(t *testing.T) {
+	clear(components)
+	t.Cleanup(func() { clear(components) })
+	reg := Register(NewAnySimpleComponent)
+	comp := List()[0]
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			reg.WithCondition(AnyCondition{matches: true})
+			_ = comp.Conditions()
+		}()
+	}
+	wg.Wait()
+	assert.Len(t, comp.Conditions(), 8)
 }
 
 func TestLoad_NotFound(t *testing.T) {
