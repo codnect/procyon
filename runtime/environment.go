@@ -60,17 +60,16 @@ type EnvPropertySource struct {
 
 // NewEnvPropertySource function creates a new EnvPropertySource.
 func NewEnvPropertySource() *EnvPropertySource {
-	source := &EnvPropertySource{
-		variables: make(map[string]string),
+	return newEnvPropertySource(os.Environ())
+}
+
+func newEnvPropertySource(entries []string) *EnvPropertySource {
+	source := &EnvPropertySource{variables: make(map[string]string, len(entries))}
+	for _, entry := range entries {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			source.variables[name] = value
+		}
 	}
-
-	variables := os.Environ()
-
-	for _, variable := range variables {
-		index := strings.Index(variable, "=")
-		source.variables[variable[:index]] = variable[index+1:]
-	}
-
 	return source
 }
 
@@ -86,19 +85,16 @@ func (s *EnvPropertySource) Origin() string {
 
 // Value method returns the value of the environment property with the given key.
 func (s *EnvPropertySource) Value(key string) (any, bool) {
-	propertyName, exists := s.checkPropertyName(strings.ToLower(key))
-
-	if exists {
-		if value, ok := s.variables[propertyName]; ok {
-			return value, true
-		}
+	if name, ok := s.checkPropertyName(key); ok {
+		return s.variables[name], true
 	}
 
-	propertyName, exists = s.checkPropertyName(strings.ToUpper(key))
-
-	if exists {
-		if value, ok := s.variables[propertyName]; ok {
-			return value, true
+	for _, candidate := range []string{strings.ToLower(key), strings.ToUpper(key)} {
+		if candidate == key {
+			continue
+		}
+		if name, ok := s.checkPropertyName(candidate); ok {
+			return s.variables[name], true
 		}
 	}
 

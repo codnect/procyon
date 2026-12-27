@@ -22,6 +22,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestNewEnvPropertySource_SkipsMalformedEntries(t *testing.T) {
+	source := newEnvPropertySource([]string{"EMPTY=", "MALFORMED", "MyApp_Key=a=b"})
+
+	assert.Equal(t, map[string]string{"EMPTY": "", "MyApp_Key": "a=b"}, source.variables)
+}
+
 func TestEnvPropertySource_Name(t *testing.T) {
 	// given
 	envPropSource := NewEnvPropertySource()
@@ -125,6 +131,35 @@ func TestEnvPropertySource_Value(t *testing.T) {
 				assert.Equal(t, tc.wantValue, val)
 			}
 
+		})
+	}
+}
+
+func TestEnvPropertySource_ValuePreservesCase(t *testing.T) {
+	source := newEnvPropertySource([]string{
+		"ProgramFiles=apps",
+		"MyApp_Http_Port=8080",
+		"myapp_http_port=8081",
+		"MYAPP_HTTP_PORT=8082",
+		"LOG_LEVEL=info",
+	})
+
+	for _, tc := range []struct {
+		key  string
+		want string
+	}{
+		{"ProgramFiles", "apps"},
+		{"MyApp_Http_Port", "8080"},
+		{"MyApp.Http-Port", "8080"},
+		{"myapp.http-port", "8081"},
+		{"MYAPP_HTTP_PORT", "8082"},
+		{"myApp.http-port", "8081"},
+		{"Log.Level", "info"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			value, ok := source.Value(tc.key)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, value)
 		})
 	}
 }
