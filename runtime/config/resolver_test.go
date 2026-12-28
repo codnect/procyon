@@ -149,6 +149,15 @@ func TestDefaultPropertyResolver_LookupOrDefault(t *testing.T) {
 	}
 }
 
+func TestDefaultPropertyResolver_ExpandNil(t *testing.T) {
+	source := NewMapPropertySource("test", map[string]any{"absent": nil, "port": 80})
+	resolver := NewDefaultPropertyResolver(NewPropertySources(source))
+
+	assert.Equal(t, "${absent}:80", resolver.Expand("${absent}:${port}"))
+	_, err := resolver.ExpandStrict("${absent}")
+	require.ErrorContains(t, err, "unresolved placeholder ${absent}")
+}
+
 func TestDefaultPropertyResolver_Expand(t *testing.T) {
 	testCases := []struct {
 		name            string

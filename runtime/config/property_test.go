@@ -234,6 +234,26 @@ func TestPropertySources_AddLast(t *testing.T) {
 	}
 }
 
+func TestNewPropertySourcesRejectsNil(t *testing.T) {
+	require.PanicsWithValue(t, "nil property source", func() {
+		NewPropertySources(nil)
+	})
+}
+
+func TestPropertySources_InsertBounds(t *testing.T) {
+	a := NewMapPropertySource("a", map[string]any{})
+	b := NewMapPropertySource("b", map[string]any{})
+	sources := NewPropertySources(a, b)
+
+	require.PanicsWithValue(t, "index out of range", func() {
+		sources.Insert(3, a)
+	})
+	require.Equal(t, []PropertySource{a, b}, sources.Slice())
+
+	sources.Insert(sources.Len(), a)
+	assert.Equal(t, []PropertySource{b, a}, sources.Slice())
+}
+
 func TestPropertySources_Insert(t *testing.T) {
 	anyMapSource := NewMapPropertySource("anyMapSource", make(map[string]any))
 	anotherMapSource := NewMapPropertySource("anotherMapSource", make(map[string]any))
@@ -405,14 +425,35 @@ func TestPropertySources_Replace(t *testing.T) {
 				anotherMapSource,
 			},
 			source:      otherMapSource,
-			wantSources: []PropertySource{otherMapSource, anyMapSource},
+			wantSources: []PropertySource{otherMapSource, anotherMapSource},
+		},
+		{
+			name:        "replacement already before target",
+			sourceName:  "anotherMapSource",
+			sources:     []PropertySource{anyMapSource, anotherMapSource},
+			source:      otherMapSource,
+			wantSources: []PropertySource{otherMapSource},
+		},
+		{
+			name:        "replacement already after target",
+			sourceName:  "anyMapSource",
+			sources:     []PropertySource{anyMapSource, anotherMapSource},
+			source:      anotherMapSource,
+			wantSources: []PropertySource{anotherMapSource},
+		},
+		{
+			name:        "missing target leaves existing source in place",
+			sourceName:  "missing",
+			sources:     []PropertySource{anyMapSource, anotherMapSource},
+			source:      anotherMapSource,
+			wantSources: []PropertySource{anyMapSource, anotherMapSource},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given
-			propertySources := NewPropertySources(tc.wantSources...)
+			propertySources := NewPropertySources(tc.sources...)
 
 			// when
 			if tc.wantPanic != nil {
@@ -506,6 +547,16 @@ func TestPropertySources_Slice(t *testing.T) {
 
 	// then
 	assert.Equal(t, []PropertySource{anyMapSource, anotherMapSource}, slice)
+}
+
+func TestMapPropertySource_EmptySlice(t *testing.T) {
+	source := NewMapPropertySource("test", map[string]any{
+		"nested": map[string]any{"items": []any{}},
+	})
+
+	value, ok := source.Value("nested.items")
+	require.True(t, ok)
+	assert.Equal(t, []any{}, value)
 }
 
 func TestNewMapPropertySource(t *testing.T) {

@@ -17,6 +17,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,8 +54,13 @@ type PropertySources struct {
 
 // NewPropertySources function creates a new PropertySources.
 func NewPropertySources(propertySources ...PropertySource) *PropertySources {
-	items := make([]PropertySource, 0)
-	items = append(items, propertySources...)
+	items := make([]PropertySource, 0, len(propertySources))
+	for _, source := range propertySources {
+		if source == nil {
+			panic("nil property source")
+		}
+		items = append(items, source)
+	}
 	return &PropertySources{
 		items: items,
 		mu:    sync.RWMutex{},
@@ -121,7 +127,8 @@ func (s *PropertySources) PushBack(propertySource PropertySource) {
 	s.items = append(s.items, propertySource)
 }
 
-// Insert adds the source to the sources at the given index.
+// Insert adds the source at index, which must be between zero and Len().
+// Inserting an existing source at Len() moves it to the end.
 func (s *PropertySources) Insert(index int, propertySource PropertySource) {
 	if index < 0 {
 		panic("negative index")
@@ -134,15 +141,12 @@ func (s *PropertySources) Insert(index int, propertySource PropertySource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.removeIfPresent(propertySource)
-
-	if len(s.items) == index {
-		s.items = append(s.items, propertySource)
-		return
+	if index > len(s.items) {
+		panic("index out of range")
 	}
 
-	s.items = append(s.items[:index+1], s.items[index:]...)
-	s.items[index] = propertySource
+	s.removeIfPresent(propertySource)
+	s.items = slices.Insert(s.items, min(index, len(s.items)), propertySource)
 }
 
 // Remove removes the source with the given name from the sources.
@@ -171,9 +175,17 @@ func (s *PropertySources) Replace(name string, propertySource PropertySource) {
 
 	_, index := s.findByName(name)
 
-	if index != -1 {
-		s.items[index] = propertySource
+	if index == -1 {
+		return
 	}
+
+	if _, other := s.findByName(propertySource.Name()); other != -1 && other != index {
+		s.items = slices.Delete(s.items, other, other+1)
+		if other < index {
+			index--
+		}
+	}
+	s.items[index] = propertySource
 }
 
 // Len returns the number of sources.
@@ -353,6 +365,9 @@ func flatMap(dst map[string]any, prefix string, propVal any) {
 		}
 
 	case reflect.Slice, reflect.Array:
+		if v.Len() == 0 && prefix != "" {
+			dst[prefix] = propVal
+		}
 		for i := 0; i < v.Len(); i++ {
 			child := v.Index(i).Interface()
 			key := fmt.Sprintf("%s[%d]", prefix, i)

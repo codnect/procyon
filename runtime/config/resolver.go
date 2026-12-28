@@ -114,7 +114,7 @@ func (r *DefaultPropertyResolver) expand(s string, continueOnError bool) (string
 			} else {
 				value, ok := r.Lookup(name)
 
-				if !ok {
+				if !ok || value == nil {
 					if !continueOnError {
 						return "", fmt.Errorf("unresolved placeholder ${%s}", name)
 					}
