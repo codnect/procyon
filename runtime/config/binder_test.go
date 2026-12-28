@@ -107,6 +107,33 @@ func TestNewDefaultBinder(t *testing.T) {
 	}
 }
 
+func TestBindSliceSourcePriority(t *testing.T) {
+	indexed := NewMapPropertySource("indexed", map[string]any{"servers": []string{"prod"}})
+	empty := NewMapPropertySource("empty", map[string]any{"servers": []any{}})
+
+	t.Run("indexed before empty", func(t *testing.T) {
+		binder := NewDefaultPropertyBinder(NewPropertySources(indexed, empty))
+		var servers []string
+		require.NoError(t, binder.Bind("servers", &servers))
+		assert.Equal(t, []string{"prod"}, servers)
+	})
+
+	t.Run("empty before indexed", func(t *testing.T) {
+		binder := NewDefaultPropertyBinder(NewPropertySources(empty, indexed))
+		var servers []string
+		require.NoError(t, binder.Bind("servers", &servers))
+		assert.Equal(t, []string{}, servers)
+	})
+
+	t.Run("nested before empty", func(t *testing.T) {
+		nested := NewMapPropertySource("nested", map[string]any{"servers": [][]string{{"prod"}}})
+		binder := NewDefaultPropertyBinder(NewPropertySources(nested, empty))
+		var servers [][]string
+		require.NoError(t, binder.Bind("servers", &servers))
+		assert.Equal(t, [][]string{{"prod"}}, servers)
+	})
+}
+
 func TestDefaultBinder_Bind(t *testing.T) {
 	testCases := []struct {
 		name       string
