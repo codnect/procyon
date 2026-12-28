@@ -121,15 +121,34 @@ func (b *DefaultPropertyBinder) bindScalar(name string, target reflect.Value) er
 	return b.setScalar(target, val)
 }
 
+// hasFirstIndex also recognizes flattened children such as servers[0].host.
+func hasFirstIndex(sources []PropertySource, name string) bool {
+	first := name + "[0]"
+	for _, source := range sources {
+		if _, ok := source.Value(first); ok {
+			return true
+		}
+		for _, key := range source.PropertyNames() {
+			if strings.HasPrefix(key, first+".") || strings.HasPrefix(key, first+"[") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // bindSlice method binds a slice property to the target.
 func (b *DefaultPropertyBinder) bindSlice(name string, targetVal reflect.Value) error {
-	if v, ok := b.findProperty(name); ok {
-		err := b.setValue(targetVal, v)
-		if err != nil {
-			return err
+	sources := b.propSources.Slice()
+	for i, source := range sources {
+		if v, ok := source.Value(name); ok {
+			// A direct value (including an empty slice) must not shadow
+			// indexed entries in a higher-priority source.
+			if hasFirstIndex(sources[:i], name) {
+				break
+			}
+			return b.setValue(targetVal, v)
 		}
-
-		return nil
 	}
 
 	elemType := targetVal.Type().Elem()
