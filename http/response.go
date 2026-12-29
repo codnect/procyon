@@ -39,18 +39,19 @@ func (r *ServerResponse) Context() *Context {
 }
 
 // AddCookie adds a Set-Cookie header to the response.
-// If headers have already been written, the call is ignored.
-// If the cookie path is empty, it defaults to "/".
+// A nil cookie or a cookie added after headers are written is ignored.
+// An empty path defaults to "/" without changing the caller's cookie.
 func (r *ServerResponse) AddCookie(cookie *Cookie) {
-	if r.writtenHeaders {
+	if r.writtenHeaders || cookie == nil {
 		return
 	}
 
-	if cookie.Path == "" {
-		cookie.Path = "/"
+	c := *cookie
+	if c.Path == "" {
+		c.Path = "/"
 	}
 
-	if v := cookie.String(); v != "" {
+	if v := c.String(); v != "" {
 		r.headers.Add("Set-Cookie", v)
 	}
 }
@@ -92,8 +93,8 @@ func (r *ServerResponse) Header(name string) (string, bool) {
 		return "", false
 	}
 
-	if v := r.headers.Get(name); v != "" {
-		return v, true
+	if values := r.headers.Values(name); len(values) > 0 {
+		return values[0], true
 	}
 
 	return "", false
@@ -133,12 +134,8 @@ func (r *ServerResponse) Writer() io.Writer {
 	return r.writer
 }
 
-// Flush sends any buffered data to the client.
+// Flush commits the headers if needed and flushes any buffered data to the client.
 func (r *ServerResponse) Flush() error {
-	if r.writtenHeaders {
-		return errors.New("response already committed")
-	}
-
 	r.writeHeaders()
 
 	if flusher, ok := r.writer.(http.Flusher); ok {
@@ -154,10 +151,14 @@ func (r *ServerResponse) IsCommitted() bool {
 }
 
 // Redirect sets a redirect response with the given location and status code.
-// It returns an error if the response has already been committed.
+// It returns an error if the response is committed or the status is outside 300–399.
 func (r *ServerResponse) Redirect(location string, status Status) error {
 	if r.writtenHeaders {
 		return errors.New("response already committed")
+	}
+
+	if status < StatusMultipleChoices || status >= StatusBadRequest {
+		return errors.New("redirect requires a 3xx status code")
 	}
 
 	r.status = status

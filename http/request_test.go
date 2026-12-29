@@ -356,6 +356,15 @@ func TestServerRequest_Header(t *testing.T) {
 			wantHeaderValue: "",
 		},
 		{
+			name: "empty first header value",
+			headers: map[string][]string{
+				"testHeader": {"", "second"},
+			},
+			headerName:      "testHeader",
+			wantExists:      true,
+			wantHeaderValue: "",
+		},
+		{
 			name: "header exists",
 			headers: map[string][]string{
 				"testHeader": {"testHeaderValue"},

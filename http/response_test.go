@@ -45,6 +45,21 @@ func TestServerResponse_AddCookie(t *testing.T) {
 		postCondition func(t *testing.T, serverResponse *ServerResponse)
 	}{
 		{
+			name: "nil cookie",
+			postCondition: func(t *testing.T, serverResponse *ServerResponse) {
+				assert.Empty(t, serverResponse.HeaderValues("Set-Cookie"))
+			},
+		},
+		{
+			name:   "explicit path",
+			cookie: &Cookie{Name: "session", Value: "value", Path: "/app"},
+			postCondition: func(t *testing.T, serverResponse *ServerResponse) {
+				header, ok := serverResponse.Header("Set-Cookie")
+				assert.True(t, ok)
+				assert.Equal(t, "session=value; Path=/app", header)
+			},
+		},
+		{
 			name: "headers already written",
 			cookie: &Cookie{
 				Name:  "anotherTestCookie",
@@ -92,10 +107,18 @@ func TestServerResponse_AddCookie(t *testing.T) {
 				tc.preCondition(serverResponse)
 			}
 
+			var original Cookie
+			if tc.cookie != nil {
+				original = *tc.cookie
+			}
+
 			// when
 			serverResponse.AddCookie(tc.cookie)
 
 			// then
+			if tc.cookie != nil {
+				assert.Equal(t, original, *tc.cookie)
+			}
 			if tc.postCondition != nil {
 				tc.postCondition(t, serverResponse)
 			}
@@ -311,6 +334,16 @@ func TestServerResponse_Header(t *testing.T) {
 			wantExists:      false,
 		},
 		{
+			name: "empty first header value",
+			preCondition: func(serverResponse *ServerResponse) {
+				serverResponse.AddHeader("testHeader", "")
+				serverResponse.AddHeader("testHeader", "second")
+			},
+			headerName:      "testHeader",
+			wantHeaderValue: "",
+			wantExists:      true,
+		},
+		{
 			name: "header exists",
 			preCondition: func(serverResponse *ServerResponse) {
 				serverResponse.SetHeader("testHeader", "testValue")
@@ -461,59 +494,33 @@ func TestServerResponse_SetStatus(t *testing.T) {
 }
 
 func TestServerResponse_Flush(t *testing.T) {
-	testCases := []struct {
-		name          string
-		preCondition  func(serverResponse *ServerResponse)
-		postCondition func(t *testing.T, recoder *httptest.ResponseRecorder)
-		wantErr       error
-	}{
-		{
-			name: "already committed",
-			preCondition: func(serverResponse *ServerResponse) {
-				serverResponse.SetStatus(400)
-				serverResponse.Writer()
-			},
-			wantErr: errors.New("response already committed"),
-		},
-		{
-			name: "not committed",
-			postCondition: func(t *testing.T, recoder *httptest.ResponseRecorder) {
-				assert.True(t, recoder.Flushed)
-			},
-		},
-	}
+	t.Run("before writing", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		response := &ServerResponse{headers: Header{}, writer: recorder}
+		response.SetStatus(StatusCreated)
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			// given
-			recorder := httptest.NewRecorder()
-			serverResponse := &ServerResponse{
-				ctx:     &Context{},
-				headers: Header{},
-				writer:  recorder,
-			}
+		require.NoError(t, response.Flush())
+		assert.True(t, response.IsCommitted())
+		assert.True(t, recorder.Flushed)
+		assert.Equal(t, int(StatusCreated), recorder.Code)
+	})
 
-			if tc.preCondition != nil {
-				tc.preCondition(serverResponse)
-			}
+	t.Run("after each chunk", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		response := &ServerResponse{headers: Header{}, writer: recorder}
+		response.SetHeader("X-Test", "first")
+		writer := response.Writer()
 
-			// when
-			err := serverResponse.Flush()
-
-			// then
-			if tc.postCondition != nil {
-				tc.postCondition(t, recorder)
-			}
-
-			if tc.wantErr != nil {
-				require.Error(t, err)
-				require.EqualError(t, err, tc.wantErr.Error())
-				return
-			}
-
-			assert.NoError(t, err)
-		})
-	}
+		for _, chunk := range []string{"one", "two"} {
+			recorder.Flushed = false
+			_, err := writer.Write([]byte(chunk))
+			require.NoError(t, err)
+			require.NoError(t, response.Flush())
+			assert.True(t, recorder.Flushed)
+		}
+		assert.Equal(t, "onetwo", recorder.Body.String())
+		assert.Equal(t, []string{"first"}, recorder.Header().Values("X-Test"))
+	})
 }
 
 func TestServerResponse_IsCommitted(t *testing.T) {
@@ -583,11 +590,11 @@ func TestServerResponse_Redirect(t *testing.T) {
 		{
 			name:     "not committed",
 			location: "/committed",
-			status:   StatusOK,
+			status:   StatusFound,
 			preCondition: func(serverResponse *ServerResponse) {
 				serverResponse.SetStatus(400)
 			},
-			wantStatus: StatusOK,
+			wantStatus: StatusFound,
 		},
 	}
 
@@ -617,7 +624,21 @@ func TestServerResponse_Redirect(t *testing.T) {
 
 			assert.NoError(t, err)
 			assert.Equal(t, tc.wantStatus, serverResponse.Status())
+			assert.Equal(t, tc.location, recorder.Header().Get("Location"))
 		})
+	}
+}
+
+func TestServerResponse_RedirectRejectsNon3xx(t *testing.T) {
+	for _, status := range []Status{0, StatusOK, 299, StatusBadRequest, StatusInternalServerError} {
+		response := &ServerResponse{headers: Header{}, writer: httptest.NewRecorder()}
+		response.SetStatus(StatusCreated)
+
+		require.Error(t, response.Redirect("/other", status), "status %d", status)
+		assert.False(t, response.IsCommitted())
+		assert.Equal(t, StatusCreated, response.Status())
+		_, ok := response.Header("Location")
+		assert.False(t, ok)
 	}
 }
 
