@@ -179,8 +179,8 @@ func (r *ServerRequest) Header(name string) (string, bool) {
 		return "", false
 	}
 
-	if v := r.nativeReq.Header.Get(name); v != "" {
-		return v, true
+	if values := r.nativeReq.Header.Values(name); len(values) > 0 {
+		return values[0], true
 	}
 
 	return "", false
