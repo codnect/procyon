@@ -15,9 +15,11 @@
 package component
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Loader defines the interface responsible for loading registered components.
@@ -49,33 +51,51 @@ func NewConditionalLoader(container Container, components []*Component) *Conditi
 	}
 }
 
-// Load evaluates the conditions of each component and registers its definition into the container
-// only if all conditions are satisfied. Components that fail condition checks are skipped.
+// Load registers unconditional definitions first, then evaluates conditional
+// components by name. Skipped components are retried while registrations make progress.
 // Returns an error if any eligible component fails to register.
 func (l *ConditionalLoader) Load(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("nil context")
 	}
 
-	skipped := make([]*Component, 0)
-
-	for _, comp := range l.components {
-		def := comp.Definition()
-
-		if !l.evaluator.evaluate(ctx, comp.Conditions()) {
-			skipped = append(skipped, comp)
-			log.Debug("skipping component %s due to unsatisfied conditions", def.Name())
-			continue
-		}
-
-		if err := l.container.RegisterDefinition(def); err != nil {
-			return fmt.Errorf("load component %q: %w", def.Name(), err)
-		}
+	type candidate struct {
+		*Component
+		conditional bool
 	}
+	pending := make([]candidate, len(l.components))
+	for i, comp := range l.components {
+		pending[i] = candidate{comp, len(comp.Conditions()) > 0}
+	}
+	slices.SortStableFunc(pending, func(a, b candidate) int {
+		switch {
+		case !a.conditional && b.conditional:
+			return -1
+		case a.conditional && !b.conditional:
+			return 1
+		}
+		return cmp.Compare(a.Definition().Name(), b.Definition().Name())
+	})
 
-	if len(skipped) > 0 && len(skipped) < len(l.components) {
-		loader := NewConditionalLoader(l.container, skipped)
-		return loader.Load(ctx)
+	for len(pending) > 0 {
+		skipped := pending[:0]
+		for _, comp := range pending {
+			def := comp.Definition()
+			if !l.evaluator.evaluate(ctx, comp.Conditions()) {
+				skipped = append(skipped, comp)
+				log.Debug("skipping component '{}' due to unsatisfied conditions", def.Name())
+				continue
+			}
+
+			if err := l.container.RegisterDefinition(def); err != nil {
+				return fmt.Errorf("load component %q: %w", def.Name(), err)
+			}
+		}
+
+		if len(skipped) == len(pending) {
+			break
+		}
+		pending = skipped
 	}
 
 	return nil

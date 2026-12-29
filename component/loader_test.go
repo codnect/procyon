@@ -152,3 +152,34 @@ func TestConditionalLoader_Load(t *testing.T) {
 		})
 	}
 }
+
+type loaderConditionFunc func(Container) bool
+
+func (f loaderConditionFunc) Matches(_ context.Context, container Container) bool {
+	return f(container)
+}
+
+func TestConditionalLoader_RechecksConditionsOnRetry(t *testing.T) {
+	deferredDef, err := MakeDefinition(NewAnySimpleComponent, WithName("deferred"))
+	require.NoError(t, err)
+	readyDef, err := MakeDefinition(NewAnySimpleComponent, WithName("ready"))
+	require.NoError(t, err)
+
+	attempts := 0
+	deferred := Create(deferredDef, loaderConditionFunc(func(c Container) bool {
+		attempts++
+		return c.ContainsDefinition("ready")
+	}))
+	registration := &Registration{component: deferred}
+	ready := Create(readyDef, loaderConditionFunc(func(Container) bool {
+		registration.WithCondition(AnyCondition{matches: false})
+		return true
+	}))
+
+	container := NewStandardContainer()
+	err = NewConditionalLoader(container, []*Component{deferred, ready}).Load(context.Background())
+
+	require.NoError(t, err)
+	require.Equal(t, 2, attempts)
+	require.Equal(t, []string{"ready"}, container.DefinitionNames())
+}
