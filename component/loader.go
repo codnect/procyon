@@ -60,28 +60,28 @@ func (l *ConditionalLoader) Load(ctx context.Context) error {
 	}
 
 	type candidate struct {
-		def        *Definition
-		conditions []Condition
+		*Component
+		conditional bool
 	}
 	pending := make([]candidate, len(l.components))
 	for i, comp := range l.components {
-		pending[i] = candidate{comp.Definition(), comp.Conditions()}
+		pending[i] = candidate{comp, len(comp.Conditions()) > 0}
 	}
 	slices.SortStableFunc(pending, func(a, b candidate) int {
 		switch {
-		case len(a.conditions) == 0 && len(b.conditions) > 0:
+		case !a.conditional && b.conditional:
 			return -1
-		case len(a.conditions) > 0 && len(b.conditions) == 0:
+		case a.conditional && !b.conditional:
 			return 1
 		}
-		return cmp.Compare(a.def.Name(), b.def.Name())
+		return cmp.Compare(a.Definition().Name(), b.Definition().Name())
 	})
 
 	for len(pending) > 0 {
 		skipped := pending[:0]
 		for _, comp := range pending {
-			def := comp.def
-			if !l.evaluator.evaluate(ctx, comp.conditions) {
+			def := comp.Definition()
+			if !l.evaluator.evaluate(ctx, comp.Conditions()) {
 				skipped = append(skipped, comp)
 				log.Debug("skipping component '{}' due to unsatisfied conditions", def.Name())
 				continue
