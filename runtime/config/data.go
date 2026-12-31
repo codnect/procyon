@@ -89,32 +89,35 @@ func NewStandardDataLoader(resourceResolver io.ResourceResolver, loaders ...Prop
 	}
 }
 
-// Load method loads configuration data from the given location for specific profiles.
+// Load searches directories in profile order, using base files when no profiles
+// are supplied and suffixed files for named profiles (including "default").
+// Load explicit files only on the last pass to preserve their precedence
+// relative to the final profile's directories without rereading them.
 func (r *StandardDataLoader) Load(ctx context.Context, location string, profiles ...string) ([]Data, error) {
 	if ctx == nil {
 		return nil, errors.New("nil context")
 	}
 
-	location = strings.TrimSpace(location)
-	if location == "" {
+	if strings.TrimSpace(location) == "" {
 		return nil, errors.New("empty or blank location")
 	}
 
 	data := make([]Data, 0)
-	locations := strings.Split(location, ";")
-
-	if len(profiles) == 0 {
-		profiles = append(profiles, DefaultProfile)
+	locations := make([]string, 0)
+	for part := range strings.SplitSeq(location, ";") {
+		if path := strings.TrimSpace(part); path != "" {
+			locations = append(locations, path)
+		}
 	}
 
-	for _, profile := range profiles {
-		if profile == DefaultProfile {
-			profile = ""
-		}
+	if len(profiles) == 0 {
+		profiles = []string{""}
+	}
 
-		loadedData, err := r.loadData(ctx, profile, locations)
+	for i, profile := range profiles {
+		loadedData, err := r.loadData(ctx, profile, locations, i == len(profiles)-1)
 		if err != nil {
-			if profile == "" {
+			if profile == "" || profile == DefaultProfile {
 				return nil, fmt.Errorf("load config for default profile: %w", err)
 			}
 			return nil, fmt.Errorf("load config for profile %q: %w", profile, err)
@@ -127,7 +130,7 @@ func (r *StandardDataLoader) Load(ctx context.Context, location string, profiles
 }
 
 // loadData method retrieves configuration data from the given locations for a specific profile.
-func (r *StandardDataLoader) loadData(ctx context.Context, profile string, locations []string) ([]Data, error) {
+func (r *StandardDataLoader) loadData(ctx context.Context, profile string, locations []string, includeFiles bool) ([]Data, error) {
 	resources := make([]Data, 0)
 
 	for _, location := range locations {
@@ -140,7 +143,7 @@ func (r *StandardDataLoader) loadData(ctx context.Context, profile string, locat
 			}
 
 			resources = append(resources, dirResources...)
-		} else {
+		} else if includeFiles {
 			fileResources, err := r.loadFromFile(ctx, profile, location)
 			if err != nil {
 				return nil, err
@@ -202,7 +205,9 @@ func (r *StandardDataLoader) loadFromFile(ctx context.Context, profile string, f
 	data := make([]Data, 0)
 
 	for _, loader := range r.loaders {
-		if slices.Contains(loader.Extensions(), extension) {
+		if slices.ContainsFunc(loader.Extensions(), func(ext string) bool {
+			return strings.EqualFold(ext, extension)
+		}) {
 			resource, err := r.resourceResolver.Resolve(ctx, file)
 			if err != nil {
 				return nil, err

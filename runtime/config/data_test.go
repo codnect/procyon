@@ -17,6 +17,7 @@ package config
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -496,4 +497,113 @@ func TestStandardDataLoader_Load(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStandardDataLoader_LoadLocations(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"resources", "config"} {
+		require.NoError(t, os.Mkdir(dir, 0700))
+	}
+	for _, path := range []string{
+		"resources/procyon.yaml", "resources/procyon-default.yaml",
+		"resources/procyon-dev.yaml", "resources/procyon-prod.yaml",
+		"config/procyon-dev.yml", "config/procyon-prod.yml",
+		"app.yaml", "other.YAML", "extra.YmL",
+	} {
+		require.NoError(t, os.WriteFile(path, []byte("name: example\n"), 0600))
+	}
+
+	type source struct {
+		path, profile string
+	}
+	testCases := []struct {
+		name     string
+		location string
+		profiles []string
+		want     []source
+	}{
+		{
+			name:     "no profiles loads only the base file",
+			location: "resources/",
+			want:     []source{{"resources/procyon.yaml", DefaultProfile}},
+		},
+		{
+			name:     "default is a named profile",
+			location: "resources/",
+			profiles: []string{DefaultProfile},
+			want:     []source{{"resources/procyon-default.yaml", DefaultProfile}},
+		},
+		{
+			name:     "trim locations and keep profile then location order",
+			location: "; resources/ ; ;\tconfig/; ",
+			profiles: []string{"dev", "prod"},
+			want: []source{
+				{"resources/procyon-dev.yaml", "dev"},
+				{"config/procyon-dev.yml", "dev"},
+				{"resources/procyon-prod.yaml", "prod"},
+				{"config/procyon-prod.yml", "prod"},
+			},
+		},
+		{
+			name:     "explicit file loads once in the last profile at its original position",
+			location: "resources/;app.yaml;config/",
+			profiles: []string{"dev", "prod"},
+			want: []source{
+				{"resources/procyon-dev.yaml", "dev"},
+				{"config/procyon-dev.yml", "dev"},
+				{"resources/procyon-prod.yaml", "prod"},
+				{"app.yaml", "prod"},
+				{"config/procyon-prod.yml", "prod"},
+			},
+		},
+		{
+			name:     "explicit file with default as the last profile",
+			location: "app.yaml;resources/",
+			profiles: []string{"dev", DefaultProfile},
+			want: []source{
+				{"resources/procyon-dev.yaml", "dev"},
+				{"app.yaml", DefaultProfile},
+				{"resources/procyon-default.yaml", DefaultProfile},
+			},
+		},
+		{
+			name:     "explicit extensions ignore case and preserve paths",
+			location: "other.YAML;extra.YmL",
+			want:     []source{{"other.YAML", DefaultProfile}, {"extra.YmL", DefaultProfile}},
+		},
+	}
+
+	loader := NewStandardDataLoader(io.NewDefaultResourceResolver(), NewYamlPropertySourceLoader())
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := loader.Load(t.Context(), tc.location, tc.profiles...)
+			require.NoError(t, err)
+			got := make([]source, 0, len(data))
+			for _, item := range data {
+				got = append(got, source{item.PropertySource().Name(), item.Profile()})
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// Support extensionless files so an empty location would reach the resolver.
+type localFileLoader struct {
+	YamlPropertySourceLoader
+}
+
+func (localFileLoader) Extensions() []string {
+	return []string{"", "YAML"}
+}
+
+func TestStandardDataLoader_LoadExplicitFilesOnce(t *testing.T) {
+	resolver := &AnyResourceResolver{}
+	resolver.On("Resolve", mock.Anything, mock.Anything).Return(&AnyResource{}, nil)
+	loader := NewStandardDataLoader(resolver, &localFileLoader{})
+
+	_, err := loader.Load(t.Context(), "; ;settings;;app.yaml;", "dev", "prod")
+	require.NoError(t, err)
+	resolver.AssertNumberOfCalls(t, "Resolve", 2)
+	resolver.AssertCalled(t, "Resolve", mock.Anything, "settings")
+	resolver.AssertCalled(t, "Resolve", mock.Anything, "app.yaml")
 }

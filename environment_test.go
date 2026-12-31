@@ -15,9 +15,12 @@
 package procyon
 
 import (
+	"context"
 	"errors"
 	stdio "io"
 	"io/fs"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1068,6 +1071,77 @@ func TestConfigEnvCustomizer_CustomizeEnvironment(t *testing.T) {
 				assert.True(t, exists)
 				assert.Equal(t, wantValue, value)
 			}
+		})
+	}
+}
+
+func TestConfigEnvCustomizer_LocalProfiles(t *testing.T) {
+	testCases := []struct {
+		name     string
+		profiles string
+		wantName string
+	}{
+		{"default declared in base config", "default: default", "base"},
+		{"later default profile takes precedence", "default: default,dev,prod", "prod"},
+		{"later active profile takes precedence", "active: dev,prod", "prod"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.Mkdir(DefaultConfigLocation, 0700))
+			for file, contents := range map[string]string{
+				"procyon.yaml":      "name: base\nprocyon:\n  profiles:\n    " + tc.profiles + "\n",
+				"procyon-dev.yaml":  "name: dev\n",
+				"procyon-prod.yaml": "name: prod\n",
+			} {
+				require.NoError(t, os.WriteFile(DefaultConfigLocation+file, []byte(contents), 0600))
+			}
+
+			env := NewEnvironment()
+			err := newConfigEnvCustomizer().CustomizeEnvironment(env, New())
+			require.NoError(t, err)
+			name, ok := env.PropertyResolver().Lookup("name")
+			require.True(t, ok)
+			assert.Equal(t, tc.wantName, name)
+		})
+	}
+}
+
+// Override the fixed resources/ location used by loadConfig.
+type locationDataLoader struct {
+	loader   config.DataLoader
+	location string
+}
+
+func (l locationDataLoader) Load(ctx context.Context, _ string, profiles ...string) ([]config.Data, error) {
+	return l.loader.Load(ctx, l.location, profiles...)
+}
+
+func TestConfigEnvCustomizer_ExplicitFilePrecedence(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("r", 0700))
+	require.NoError(t, os.WriteFile("r/procyon-prod.yaml", []byte("name: prod\n"), 0600))
+	require.NoError(t, os.WriteFile("app.yaml", []byte("name: app\n"), 0600))
+
+	loader := config.NewStandardDataLoader(New().ResourceResolver(), config.NewYamlPropertySourceLoader())
+	for _, tc := range []struct {
+		location string
+		profiles []string
+		want     string
+	}{
+		{"r/;app.yaml", []string{"prod"}, "app"},
+		{"r/;app.yaml", []string{"dev", "prod"}, "app"},
+		{"app.yaml;r/", []string{"prod"}, "prod"},
+		{"app.yaml;r/", []string{"dev", "prod"}, "prod"},
+	} {
+		t.Run(tc.location+" "+strings.Join(tc.profiles, ","), func(t *testing.T) {
+			env := NewEnvironment()
+			err := newConfigEnvCustomizer().loadConfig(env.PropertySources(), locationDataLoader{loader, tc.location}, tc.profiles...)
+			require.NoError(t, err)
+			name, ok := env.PropertyResolver().Lookup("name")
+			require.True(t, ok)
+			assert.Equal(t, tc.want, name)
 		})
 	}
 }
