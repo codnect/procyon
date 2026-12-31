@@ -91,7 +91,8 @@ func NewStandardDataLoader(resourceResolver io.ResourceResolver, loaders ...Prop
 
 // Load searches directories in profile order, using base files when no profiles
 // are supplied and suffixed files for named profiles (including "default").
-// Explicit files are loaded only on the first pass, in location order.
+// Load explicit files only on the last pass to preserve their precedence
+// relative to the final profile's directories without rereading them.
 func (r *StandardDataLoader) Load(ctx context.Context, location string, profiles ...string) ([]Data, error) {
 	if ctx == nil {
 		return nil, errors.New("nil context")
@@ -114,7 +115,7 @@ func (r *StandardDataLoader) Load(ctx context.Context, location string, profiles
 	}
 
 	for i, profile := range profiles {
-		loadedData, err := r.loadData(ctx, profile, locations, i == 0)
+		loadedData, err := r.loadData(ctx, profile, locations, i == len(profiles)-1)
 		if err != nil {
 			if profile == "" || profile == DefaultProfile {
 				return nil, fmt.Errorf("load config for default profile: %w", err)

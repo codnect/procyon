@@ -545,15 +545,25 @@ func TestStandardDataLoader_LoadLocations(t *testing.T) {
 			},
 		},
 		{
-			name:     "explicit file loads once in its original position",
+			name:     "explicit file loads once in the last profile at its original position",
 			location: "resources/;app.yaml;config/",
 			profiles: []string{"dev", "prod"},
 			want: []source{
 				{"resources/procyon-dev.yaml", "dev"},
-				{"app.yaml", "dev"},
 				{"config/procyon-dev.yml", "dev"},
 				{"resources/procyon-prod.yaml", "prod"},
+				{"app.yaml", "prod"},
 				{"config/procyon-prod.yml", "prod"},
+			},
+		},
+		{
+			name:     "explicit file with default as the last profile",
+			location: "app.yaml;resources/",
+			profiles: []string{"dev", DefaultProfile},
+			want: []source{
+				{"resources/procyon-dev.yaml", "dev"},
+				{"app.yaml", DefaultProfile},
+				{"resources/procyon-default.yaml", DefaultProfile},
 			},
 		},
 		{
