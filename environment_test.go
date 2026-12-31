@@ -18,6 +18,7 @@ import (
 	"errors"
 	stdio "io"
 	"io/fs"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1068,6 +1069,39 @@ func TestConfigEnvCustomizer_CustomizeEnvironment(t *testing.T) {
 				assert.True(t, exists)
 				assert.Equal(t, wantValue, value)
 			}
+		})
+	}
+}
+
+func TestConfigEnvCustomizer_LocalProfiles(t *testing.T) {
+	testCases := []struct {
+		name     string
+		profiles string
+		wantName string
+	}{
+		{"default declared in base config", "default: default", "base"},
+		{"later default profile takes precedence", "default: default,dev,prod", "prod"},
+		{"later active profile takes precedence", "active: dev,prod", "prod"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.Mkdir(DefaultConfigLocation, 0700))
+			for file, contents := range map[string]string{
+				"procyon.yaml":      "name: base\nprocyon:\n  profiles:\n    " + tc.profiles + "\n",
+				"procyon-dev.yaml":  "name: dev\n",
+				"procyon-prod.yaml": "name: prod\n",
+			} {
+				require.NoError(t, os.WriteFile(DefaultConfigLocation+file, []byte(contents), 0600))
+			}
+
+			env := NewEnvironment()
+			err := newConfigEnvCustomizer().CustomizeEnvironment(env, New())
+			require.NoError(t, err)
+			name, ok := env.PropertyResolver().Lookup("name")
+			require.True(t, ok)
+			assert.Equal(t, tc.wantName, name)
 		})
 	}
 }
